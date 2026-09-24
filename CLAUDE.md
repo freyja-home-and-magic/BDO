@@ -235,5 +235,62 @@ All BDO REST endpoints have been converted to MAGIC protocol spells:
 - All spells maintain backward compatibility with existing BDO features
 - Emojicode creation timestamps tracked for future pruning
 
+## What the client apps learned the hard way (September 2026)
+
+Four HomeFront apps (BizBuz, LinkityLink, getpayed, idothis) are thin clients
+over BDO. These are the things that cost real time:
+
+### A uuid belongs to the base that minted it
+
+`create_user` returns a **server-generated uuid**, unrelated to (and not
+derivable from) the signing pubKey. That uuid is meaningful only on the base
+that minted it.
+
+And the cross-base failure is **silent**. BDO answers `{"bdo": null}`, which
+every client parses as an empty record, with no error and nothing logged.
+idothis had its whole shared directory and requests inbox dead for weeks that
+way: joining appeared to succeed and nobody was ever discoverable, because
+both uuids had been minted on a retired gateway.
+
+So every app namespaces its cached uuids by environment — `bdoUuidByEnv`
+keyed by hostname with dots swapped for dashes (`prod-8as-world`) — and
+moving a base means re-minting anything hardcoded and proving it with a
+functional round trip. A 200 is not proof.
+
+Anything that reads a record and finds it empty should consider "wrong base"
+before "nothing published yet".
+
+### Public storage is one slot per pubKey
+
+The public slot is keyed by pubKey, so a single identity means a single
+record: an app publishing a second card under the same key overwrites the
+first. BizBuz and LinkityLink therefore mint **a keypair per card**, getpayed
+one per invoice, and store them alongside the record.
+
+### Shared multi-writer lists have no primitive here
+
+idothis needs one list every install can append to (its services directory,
+its requests inbox) and BDO has nothing for it, so both are a single record
+written by **one app-embedded private key hardcoded in the app**. Anyone with
+the source has write access. It works and it is honest about being an MVP
+pattern, but a real multi-writer list is a gap in BDO, not a thing to
+reimplement per app.
+
+### BDO is public, and prof is the other thing
+
+A published record is readable by anyone with the pre-signed URL, and the
+signature does not expire — that permanence is the feature savage's share
+links depend on. It also means **nothing private belongs here**. PII goes to
+**prof**, which encrypts at rest and serves only the owner. The flip side:
+prof can never back a feature where users browse each other, so a directory
+of other people's profiles has to live here and be declared as public in the
+app's privacy manifest. See `allyabase/CLAUDE.md` → "How the apps and
+services fit together".
+
 ## Last Updated
+September 24, 2026 - Added what the client apps learned: per-base uuids and
+their silent `{"bdo": null}` failure, one-slot-per-pubKey and the per-card
+keypairs it forces, the missing multi-writer primitive, and the public/private
+split with prof. Nothing else in this file was re-verified.
+
 October 14, 2025 - Completed full MAGIC protocol conversion. All 6 routes now accessible via MAGIC spells with centralized Fount authentication.
