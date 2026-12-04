@@ -40,6 +40,40 @@ pub struct BDO {
     pub sessionless: Sessionless,
 }
 
+// ── Caller identification ────────────────────────────────────────────────────
+//
+// Every outbound request carries `x-homefront-app-version`, naming the app and
+// version that made it, so a base can tell its callers apart — which is what
+// lets nginx route one specific build somewhere else (an App Store reviewer's
+// build at a dev base, say) without the app knowing anything about it.
+//
+// Set once, by the app, at startup. Left unset — standalone tools, tests, the
+// seeding CLI — the header is simply absent rather than wrong.
+static APP_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the calling app on every request this client makes from now on.
+/// Later calls are ignored: the value identifies the binary, and a binary
+/// does not change version while it runs.
+pub fn set_app_version(value: impl Into<String>) {
+    let _ = APP_VERSION.set(value.into());
+}
+
+fn versioned_client() -> Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(value) = APP_VERSION.get() {
+        // A header value has to be visible ASCII. The version strings are
+        // built from Cargo metadata so this can't realistically fail, but a
+        // malformed one must not take the whole client down.
+        if let Ok(parsed) = reqwest::header::HeaderValue::from_str(value) {
+            headers.insert("x-homefront-app-version", parsed);
+        }
+    }
+    Client::builder()
+        .default_headers(headers)
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
 impl BDO {
     pub fn new(base_url: Option<String>, sessionless: Option<Sessionless>) -> Self {
         println!("🏗️ BDO::new() called with base_url: {:?}", base_url);
@@ -47,7 +81,7 @@ impl BDO {
         println!("🏗️ BDO using final base_url: {}", final_base_url);
         BDO {
             base_url: final_base_url,
-            client: Client::new(),
+            client: versioned_client(),
             sessionless: sessionless.unwrap_or(Sessionless::new()),
         }
     }
